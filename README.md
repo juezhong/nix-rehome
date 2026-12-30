@@ -1,37 +1,32 @@
 # nix-rehome
 
-换一台 Arch Linux 电脑，还能照常开工吗？用 Nix 写下你需要的工具，让 pacman 继续管理系统软件。
+面向 Arch Linux 的可选辅助工具。**当前支持 init 和 plan。尚无 apply。** 个人配置独立维护。使用 [nix-config](https://github.com/juezhong/nix-config) 时，从它的 README 开始即可。
 
-## 先看差异
+## 选择当前需要的操作
 
-plan 只读比较软件清单。准备好基础 Arch、Bash、Nix（支持 nix-command）、pacman 和 GNU coreutils。使用普通用户，仓库根目录下执行
+以下示例在本仓库根目录以普通用户执行。各命令独立使用。旧入口 `./rehome` 仍可用，无需修改 PATH。
 
-```bash
-./nix-rehome plan examples/arch.nix
-```
+| 场景 | 命令 | 会改变什么 |
+|---|---|---|
+| 新装 Arch，准备 Nix | `./nix-rehome init` | 经确认可安装 Nix、启用服务 |
+| 已有 Nix，比较软件清单 | `./nix-rehome plan examples/arch.nix` | 只读，不安装 |
+| 只有包名，未安装 Nix | `printf '%s\n' git neovim \| ./nix-rehome plan -` | 只读，不调用 Nix |
 
-示例只使用 Nix 列表。命令将清单与 pacman 本地数据库逐名对比，输出 present 或 missing。它不查询远端仓库，不解析虚拟提供者，也不自动安装、删除或提权。missing 只说明本机没有同名包。
+### init 的边界
 
-把示例复制到自己的配置仓库，改成需要的包名，再把该文件路径传给 plan。只使用可信的 Nix 文件。个人配置、凭据和本机历史请保留在公共项目之外。
+使用已更新的 Arch。按需配置代理，分别检查 GitHub、Arch 镜像和 Nix 下载源，守护进程可能使用独立网络环境。不要用 sudo 启动整个脚本。
 
-**网络与代理**　在获取仓库和安装依赖之前，请按网络需要配置代理，分别确认 Git、Arch 镜像和所需的 Nix 下载源可达。Nix daemon 可能使用独立的网络环境。示例清单比较本身无需下载软件。
+找不到 Nix 时检查安装痕迹。遇到遗留目录会停止，请先核对安装来源、PATH、服务和挂载。不会自动清理。pacman 安装与 daemon socket 操作需逐项确认。新安装后可能需要重新登录。版本和基础求值通过不代表已完成用户配置。使用个人仓库的 bootstrap 时通常无需重复运行 init。
 
-## 初始化 Arch
+### plan 的边界
 
-在已更新的基础 Arch 上以普通用户执行 `./nix-rehome init`。缺少 Nix 时先检查已有安装痕迹，逐项询问是否用 pacman 安装和启用 daemon socket。已有其他来源的 Nix 时只验证命令。新安装后可重新登录。不要用 sudo 运行整个脚本。
+需要 Bash、pacman 和 GNU coreutils。文件输入另需支持 nix-command 的 Nix。只读取可信的 Nix 列表，例如 [示例](examples/arch.nix)。示例本身不用联网下载软件。标准输入每行一个包名。
 
-需要直接输入 `nix-rehome` 时，可将仓库中的同名脚本链接到 PATH 中的个人 bin 目录。旧入口 `./rehome` 仍可用。
+present 表示本机 pacman 数据库有同名包，missing 表示没有。不会查询远端仓库、解析虚拟提供者、删除软件或提权。可用 `bash tests/plan.sh` 运行模拟测试。
 
-## 作为独立工具使用
+## 后续目标（尚不可执行）
 
-无需固定的配置仓库、Flake、Home Manager 模块或子模块。传入任意可信的 Nix 包名列表，也可从标准输入读取每行一个包名，此时不需要 Nix。
-
-```bash
-printf '%s\n' git neovim | ./nix-rehome plan -
-bash tests/plan.sh
-```
-
-只实现 init 和 plan。后续按需增加交互安装、本机历史和统一入口。个人配置、系统文件与激活步骤由使用者维护。pacman Hook 可以调用未来的记录接口，工具无需理解触发规则。自动记录不等于功能验证，不上传本机历史。
+在个人仓库的原生部署流程通过验证后，计划提供 `nix-rehome apply` 作为便捷入口，复用配置仓库的 `nix run .#apply`。两者选其一。工具不要求个人配置导入专用模块，不接管文件和服务策略。交互安装和仅保存在本机的历史记录也属于规划。
 
 ## 许可
 
