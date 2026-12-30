@@ -32,4 +32,4 @@ plan 只读比较软件清单。准备好基础 Arch、Bash、Nix（支持 nix-c
 
 ## 许可
 
-[GNU GPL 第 2 版](LICENSE)（仅此版本，GPL-2.0-only）。
+[GNU GPL 第 2 版](LICENSE)（可选第 2 版或自由软件基金会发布的任何后续版本，GPL-2.0-or-later）。

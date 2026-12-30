@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 export LC_ALL=C
 if [[ ${1-} == init && $# == 1 ]]; then
