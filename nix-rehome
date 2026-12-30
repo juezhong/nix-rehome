@@ -20,8 +20,11 @@ if [[ ${1-} == init && $# == 1 ]]; then
   if [[ $(command -v nix) == /usr/bin/nix ]] && pacman -Q nix &>/dev/null; then
     if ! systemctl is-active --quiet nix-daemon.socket &&
        ! systemctl is-active --quiet nix-daemon.service; then
+      echo "为普通用户提供 Store 访问，立即监听 Nix 请求并在开机时启用；首次连接时按需启动后台服务。"
       confirm /usr/bin/systemctl enable --now nix-daemon.socket
     fi
+    # A listening socket alone does not initialize the store.
+    nix --extra-experimental-features nix-command store info --store daemon
   fi
   nix --version
   nix --extra-experimental-features nix-command eval --raw --expr '"Nix evaluation OK"'
