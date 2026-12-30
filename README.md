@@ -4,10 +4,10 @@
 
 ## 先看差异
 
-当前仅提供只读的软件清单比较。准备好基础 Arch、Bash、Nix（支持 nix-command）、pacman 和 GNU coreutils。使用普通用户，仓库根目录下执行
+plan 只读比较软件清单。准备好基础 Arch、Bash、Nix（支持 nix-command）、pacman 和 GNU coreutils。使用普通用户，仓库根目录下执行
 
 ```bash
-./rehome plan examples/arch.nix
+./nix-rehome plan examples/arch.nix
 ```
 
 示例只使用 Nix 列表。命令将清单与 pacman 本地数据库逐名对比，输出 present 或 missing。它不查询远端仓库，不解析虚拟提供者，也不自动安装、删除或提权。missing 只说明本机没有同名包。
@@ -23,3 +23,13 @@
 后续先支持一次原生软件安装，再接入 Home Manager。发现服务时区分开机启用和当前运行，逐项预览特权操作。AUR 逐包审查、安装或跳过。未声明软件默认保留。
 
 多机差异留给各自的配置仓库。计划允许按主机启用 pacman 事务记录，使用系统所有的只读脚本写入受保护的本机目录。记录成功与功能验证分开，历史版本不作为安装约束。以上部署功能尚未实现。
+
+## 初始化 Arch
+
+在已更新的基础 Arch 上以普通用户执行 `./nix-rehome init`。缺少 Nix 时先检查已有安装痕迹，逐项询问是否用 pacman 安装和启用 daemon socket。已有其他来源的 Nix 时只验证命令。新安装后可重新登录。不要用 sudo 运行整个脚本。
+
+需要直接输入 `nix-rehome` 时，可将仓库中的同名脚本链接到 PATH 中的个人 bin 目录。旧入口 `./rehome` 仍可用。
+
+## 许可
+
+[GNU GPL 第 2 版](LICENSE)（仅此版本，GPL-2.0-only）。

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+export LC_ALL=C
+if [[ ${1-} == init && $# == 1 ]]; then
+  [[ $EUID != 0 && -f /etc/arch-release ]] || { echo 'Run as an ordinary Arch user.' >&2; exit 1; }
+  confirm() {
+    printf 'sudo %s [y/N] ' "$*"
+    read -r answer || exit 1
+    [[ $answer == y || $answer == Y ]] || exit 1
+    sudo "$@"
+  }
+  if ! command -v nix >/dev/null; then
+    if [[ -e /nix || -e /etc/nix ]] || pacman -Q nix &>/dev/null; then
+      echo 'Existing Nix files found. Check your installation and PATH.' >&2
+      exit 1
+    fi
+    confirm /usr/bin/pacman -S --needed nix
+  fi
+  if [[ $(command -v nix) == /usr/bin/nix ]] && pacman -Q nix &>/dev/null; then
+    if ! systemctl is-active --quiet nix-daemon.socket &&
+       ! systemctl is-active --quiet nix-daemon.service; then
+      confirm /usr/bin/systemctl enable --now nix-daemon.socket
+    fi
+  fi
+  nix --version
+  nix --extra-experimental-features nix-command eval --raw --expr '"Nix evaluation OK"'
+  echo
+  exit 0
+fi
+if [[ $# != 2 || $1 != plan ]]; then
+  echo 'Usage: nix-rehome init | plan FILE.nix' >&2
+  exit 2
+fi
+wanted=$(nix --extra-experimental-features nix-command eval --raw --file "$2" --apply '
+  names:
+    if builtins.isList names && builtins.all
+      (name: builtins.isString name && builtins.match "[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*" name != null)
+      names
+    then builtins.concatStringsSep "\n" names
+    else throw "Expected a list of package names"
+')
+installed=$(pacman -Qq)
+declare -A present=()
+while IFS= read -r name; do
+  if [[ -n $name ]]; then present[$name]=1; fi
+done <<< "$installed"
+while IFS= read -r name; do
+  [[ -n $name ]] || continue
+  if [[ -n ${present[$name]-} ]]; then
+    printf 'present %s\n' "$name"
+  else
+    printf 'missing %s\n' "$name"
+  fi
+done < <(sort -u <<< "$wanted")
