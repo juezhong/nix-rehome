@@ -15,15 +15,17 @@ if [[ ${1-} == init && $# == 1 ]]; then
       echo 'Existing Nix files found. Check your installation and PATH.' >&2
       exit 1
     fi
+    echo "需要安装 Nix 才能读取个人配置。pacman 会加入系统程序、依赖和构建账号，拒绝则停止初始化。"
     confirm /usr/bin/pacman -S --needed nix
   fi
   if [[ $(command -v nix) == /usr/bin/nix ]] && pacman -Q nix &>/dev/null; then
     if ! systemctl is-active --quiet nix-daemon.socket &&
        ! systemctl is-active --quiet nix-daemon.service; then
-      echo "为普通用户提供 Store 访问，立即监听 Nix 请求并在开机时启用；首次连接时按需启动后台服务。"
+      echo "普通用户需要后台服务管理 /nix/store。现在开启本机监听，并建立开机链接，以便重启后仍可按需启动服务。拒绝则保留已安装的软件并停止。"
       confirm /usr/bin/systemctl enable --now nix-daemon.socket
     fi
     # A listening socket alone does not initialize the store.
+    echo "现在连接后台服务，首次请求可能创建 /nix/store。确认服务可用后再验证表达式。"
     nix --extra-experimental-features nix-command store info --store daemon
   fi
   nix --version
