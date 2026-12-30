@@ -29,17 +29,24 @@ if [[ ${1-} == init && $# == 1 ]]; then
   exit 0
 fi
 if [[ $# != 2 || $1 != plan ]]; then
-  echo 'Usage: nix-rehome init | plan FILE.nix' >&2
+  echo 'Usage: nix-rehome init | plan FILE.nix | plan -' >&2
   exit 2
 fi
-wanted=$(nix --extra-experimental-features nix-command eval --raw --file "$2" --apply '
-  names:
-    if builtins.isList names && builtins.all
-      (name: builtins.isString name && builtins.match "[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*" name != null)
-      names
-    then builtins.concatStringsSep "\n" names
-    else throw "Expected a list of package names"
-')
+if [[ $2 == - ]]; then
+  wanted=$(cat)
+else
+  wanted=$(nix --extra-experimental-features nix-command eval --raw --file "$2" --apply '
+    names:
+      if builtins.isList names && builtins.all
+        (name: builtins.isString name && builtins.match "[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*" name != null)
+        names
+      then builtins.concatStringsSep "\n" names
+      else throw "Expected a list of package names"
+  ')
+fi
+while IFS= read -r name; do
+  [[ -z $name || $name =~ ^[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*$ ]] || { echo "Invalid package name" >&2; exit 2; }
+done <<< "$wanted"
 installed=$(pacman -Qq)
 declare -A present=()
 while IFS= read -r name; do
