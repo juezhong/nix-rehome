@@ -27,11 +27,13 @@ nix() {
   esac
 }
 export -f locate_nix pacman systemctl sudo nix
-run() { bash "$tmp/init" init >"$tmp/log"; }
+run() { bash "$tmp/init" init >"$tmp/log" 2>&1; }
 if run <<< n; then exit 1; fi
 grep -q '安装 Nix' "$tmp/log"
+grep -Fq 'sudo /usr/bin/pacman -S --needed nix' "$tmp/log"
 if run <<< $'y\nn'; then exit 1; fi
 grep -q '开机' "$tmp/log"
+grep -Fq 'sudo /usr/bin/systemctl enable --now nix-daemon.socket' "$tmp/log"
 run <<< $'y\ny'
 grep -q OK "$tmp/log"
 echo PASS

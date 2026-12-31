@@ -2,57 +2,152 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 export LC_ALL=C
-if [[ ${1-} == init && $# == 1 ]]; then
-  [[ $EUID != 0 && -f /etc/arch-release ]] || { echo 'Run as an ordinary Arch user.' >&2; exit 1; }
-  confirm() {
-    printf 'sudo %s [y/N] ' "$*"
-    read -r answer || exit 1
-    [[ $answer == y || $answer == Y ]] || exit 1
+case ${1-} in
+  init|plan|install) operation=$1 ;;
+  *) operation=invalid ;;
+esac
+state=${XDG_STATE_HOME:-"$HOME/.local/state"}
+[[ $state == /* ]] || state=$HOME/.local/state
+printf -v stamp '%(%Y-%m-%d/%H%M%S)T' -1
+history_dir=$state
+for part in nix-rehome "${stamp%/*}" "$operation"; do
+  history_dir=$history_dir/$part
+  if [[ -L $history_dir ]] || ! (umask 077; mkdir -p -- "$history_dir") ||
+     [[ ! -O $history_dir ]] || ! chmod 700 "$history_dir"; then
+    echo '无法安全写入本机操作日志，已停止。' >&2
+    exit 1
+  fi
+done
+history_file=$(mktemp -- "$history_dir/${stamp#*/}-XXXXXXXX.log")
+yellow=
+reset=
+if [[ -t 1 && ${TERM-} != dumb && -z ${NO_COLOR-} ]]; then
+  yellow=$'\033[33m'
+  reset=$'\033[0m'
+fi
+exec 9>>"$history_file" 8>&2 6>&1
+stage=start
+result=
+record() {
+  printf '%(%Y-%m-%dT%H:%M:%S%z)T pid=%s op=%s stage=%s %s\n' -1 "$$" "$operation" "$stage" "$*" >&9
+}
+finish() {
+  local rc=$?
+  stage=end
+  printf '\n' >&9
+  record "exit=$rc" || rc=1
+  if (( rc )); then printf '日志 %s\n' "$history_file" >&2; fi
+  exit "$rc"
+}
+report_status() {
+  local rc=$?
+  if [[ -z $result ]]; then
+    if (( rc )); then result=failed; else result=success; fi
+  fi
+  record "result=$result code=$rc"
+}
+trap finish EXIT
+trap 'result=interrupted; exit 130' INT
+trap 'result=interrupted; exit 143' TERM
+record begin
+run_rehome() (
+trap report_status EXIT
+confirm_and_run() {
+  local cmd answer
+  printf -v cmd '%q ' sudo "$@"
+  cmd=${cmd% }
+  # Write the prompt synchronously before reading the decision.
+  printf '即将执行\n  %s\n允许执行吗？ [y/N] ' "$cmd" | tee -a -- "$history_file" >&8
+  if ! read -r answer || [[ $answer != y && $answer != Y ]]; then
+    printf '\n' >&9
+    result=cancelled
+    exit 1
+  fi
+  printf '\n' >&9
+  record "approved=$cmd"
+  if [[ $stage == confirm ]]; then stage=pacman; fi
+  # Only fixed options and validated package names enter the PTY command.
+  # A terminal keeps pacman's live progress enabled. Never record stdin.
+  if [[ $1 == /usr/bin/pacman && -t 0 && -t 6 && -x /usr/bin/script ]] && ! declare -F sudo >/dev/null; then
+    SHELL=/bin/bash /usr/bin/script -qef -E never -c "$cmd" /dev/null
+  else
     sudo "$@"
-  }
+  fi
+  record completed
+}
+trap 'result=interrupted; exit 130' INT
+trap 'result=interrupted; exit 143' TERM
+if [[ ${1-} == init && $# == 1 ]]; then
+  stage=check_environment
+  [[ $EUID != 0 && -f /etc/arch-release ]] || { echo 'Run as an ordinary Arch user.' >&2; exit 1; }
   if ! command -v nix >/dev/null; then
-    if [[ -e /nix || -e /etc/nix ]] || pacman -Q nix &>/dev/null; then
+    if [[ -e /nix || -e /etc/nix ]] || pacman -Q nix >&9 2>&1; then
       echo 'Existing Nix files found. Check your installation and PATH.' >&2
       exit 1
     fi
     echo "需要安装 Nix 才能读取个人配置。pacman 会加入系统程序、依赖和构建账号，拒绝则停止初始化。"
-    confirm /usr/bin/pacman -S --needed nix
+    stage=install_nix
+    confirm_and_run /usr/bin/pacman -S --needed nix
   fi
-  if [[ $(command -v nix) == /usr/bin/nix ]] && pacman -Q nix &>/dev/null; then
+  if [[ $(command -v nix) == /usr/bin/nix ]] && pacman -Q nix >&9 2>&1; then
     if ! systemctl is-active --quiet nix-daemon.socket &&
        ! systemctl is-active --quiet nix-daemon.service; then
       echo "普通用户需要后台服务管理 /nix/store。现在开启本机监听，并建立开机链接，以便重启后仍可按需启动服务。拒绝则保留已安装的软件并停止。"
-      confirm /usr/bin/systemctl enable --now nix-daemon.socket
+      stage=enable_socket
+      confirm_and_run /usr/bin/systemctl enable --now nix-daemon.socket
     fi
     # A listening socket alone does not initialize the store.
     echo "现在连接后台服务，首次请求可能创建 /nix/store。确认服务可用后再验证表达式。"
+    stage=daemon
+    record check
     nix --extra-experimental-features nix-command store info --store daemon
   fi
+  stage=verify_nix
+  record check
   nix --version
   nix --extra-experimental-features nix-command eval --raw --expr '"Nix evaluation OK"'
   echo
   exit 0
 fi
-if [[ $# != 2 || $1 != plan ]]; then
-  echo 'Usage: nix-rehome init | plan FILE.nix | plan -' >&2
+if [[ $# != 2 || ( $1 != plan && $1 != install ) || ( $1 == install && $2 == - ) ]]; then
+  echo 'Usage: nix-rehome init | plan FILE.nix | plan - | install FILE.nix' >&2
   exit 2
 fi
+stage=evaluate
 if [[ $2 == - ]]; then
+  record input=stdin
   wanted=$(cat)
 else
-  wanted=$(nix --extra-experimental-features nix-command eval --raw --file "$2" --apply '
+  validate='
     names:
       if builtins.isList names && builtins.all
         (name: builtins.isString name && builtins.match "[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*" name != null)
         names
       then builtins.concatStringsSep "\n" names
       else throw "Expected a list of package names"
-  ')
+  '
+  # Probe a constant, never retry a failed user expression with another evaluator.
+  if command -v nix-instantiate >/dev/null &&
+     nix-instantiate --eval --strict --raw --expr '""' >&9 2>&1; then
+    record evaluator=nix-instantiate
+    file=$2
+    [[ $file == /* ]] || file=$PWD/$file
+    wanted=$(REHOME_FILE="$file" nix-instantiate --eval --strict --raw --expr \
+      "($validate) (import (builtins.getEnv \"REHOME_FILE\"))" | tee -a -- "$history_file")
+  else
+    record evaluator=nix
+    wanted=$(nix --extra-experimental-features nix-command eval --raw --file "$2" --apply "$validate" | tee -a -- "$history_file")
+  fi
 fi
 while IFS= read -r name; do
   [[ -z $name || $name =~ ^[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*$ ]] || { echo "Invalid package name" >&2; exit 2; }
 done <<< "$wanted"
+printf '\n' >&9
+stage=compare
+record 'pacman -Qq'
+unique=$(sort -u <<< "$wanted")
 installed=$(pacman -Qq)
+missing=()
 declare -A present=()
 while IFS= read -r name; do
   if [[ -n $name ]]; then present[$name]=1; fi
@@ -60,8 +155,53 @@ done <<< "$installed"
 while IFS= read -r name; do
   [[ -n $name ]] || continue
   if [[ -n ${present[$name]-} ]]; then
-    printf 'present %s\n' "$name"
+    if [[ $1 == install ]]; then record "present=$name"; fi
+    if [[ $1 == plan ]]; then
+      printf 'present %s\n' "$name" >&9
+      printf 'present %s\n' "$name" >&6
+    fi
   else
-    printf 'missing %s\n' "$name"
+    missing+=("$name")
   fi
-done < <(sort -u <<< "$wanted")
+done <<< "$unique"
+record "missing_count=${#missing[@]} targets=${missing[*]}"
+if [[ $1 == plan ]]; then
+  for name in "${missing[@]}"; do
+    printf 'missing %s\n' "$name" >&9
+    printf '%smissing %s%s\n' "$yellow" "$name" "$reset" >&6
+  done
+  exit 0
+fi
+if (( ! ${#missing[@]} )); then
+  result=unchanged
+  echo '没有需要安装的软件。'
+  exit 0
+fi
+[[ $EUID != 0 && -f /etc/arch-release ]] || { echo 'Run as an ordinary Arch user.' >&2; exit 1; }
+stage=check_repository
+for name in "${missing[@]}"; do
+  # Reject groups and providers that do not match the requested package.
+  record "resolve=$name"
+  printf '[pacman] 检查仓库软件包 %s\n' "$name" >&2
+  resolved=$(pacman -Spdd --print-format '%n' -- "$name" | tee -a -- "$history_file")
+  [[ $resolved == "$name" ]] || { echo "Expected exact repository package $name" >&2; exit 1; }
+done
+{
+  printf '将安装'
+  printf ' %s' "${missing[@]}"
+  printf '（含必要依赖）。\n'
+} | tee -a -- "$history_file" >&8
+stage=confirm
+confirm_and_run /usr/bin/pacman -S --needed -- "${missing[@]}"
+stage=verify
+record 'pacman -Q'
+pacman -Q -- "${missing[@]}" >&9
+record "installed=${missing[*]}"
+printf '已安装'
+printf ' %s' "${missing[@]}"
+printf '\n'
+)
+# Drain both streams before appending the final status. Preserve stdout for plan.
+(
+  run_rehome "$@" 2>&1 1>&7 | tee -a -- "$history_file" >&8
+) 7>&1 | tee -a -- "$history_file"
